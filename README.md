@@ -1,4 +1,8 @@
 # Keyframe registration for Endo3R
+Final project for BMDS76 Fall 2026. 
+
+Group members: Jolie Teo, Aaron Wang
+
 
 Depth from monocular endoscopy video with a stable scale. Uses the released [Endo3R](https://github.com/wrld/Endo3R)
 weights, without training.
