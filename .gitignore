@@ -1,0 +1,7 @@
+# Data, weights and predictions (no trailing slash, so that symlinks are ignored too)
+/data
+/checkpoints
+/outputs
+
+__pycache__/
+*.py[cod]
