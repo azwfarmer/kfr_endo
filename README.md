@@ -1,44 +1,52 @@
 # Keyframe registration for Endo3R
 
-Final project for BMDS76 Fall 2026. Group members: Jolie Teo, Aaron Wang
+Final project for BMDS276 Fall 2026, by Jolie Teo and Aaron Wang.
 
-Depth from monocular endoscopy video with a stable scale. Uses the released [Endo3R](https://github.com/wrld/Endo3R)
-weights, without training.
+Depth from monocular endoscopy video, with a scale that stays the same over the whole video. It uses the released
+[Endo3R](https://github.com/wrld/Endo3R) weights and needs no training.
 
 ![Depth at four frames of one video](assets/depth_frames.png)
 
-*Depth at four frames of SCARED 6/4 (a validation video), with one scale for the whole video. Endo3R's depth drifts
-by up to 38% from the truth, while keyframe registration stays within 4%. Gray pixels have no ground truth.*
+*An example video (SCARED 6/4). Our model stays close to the ground truth the whole time.*
 
-## Why
+## Motivation
 
-With one camera, the overall size of a 3D reconstruction can't be known, so a model guesses it. What matters is that
-the guess stays the same over a video. If it drifts, the same lesion measures a different size depending on the frame,
-and a scan lined up at the start of a procedure slowly falls out of place.
+With one camera, a model can't tell whether a point is at (0.8, 0.5, 0.7) or (80, 50, 70), because of the
+pinhole camera model. That's why someone can look like they're
+holding up the Leaning Tower of Pisa in a photo, or why your thumb can cover the whole moon. A small thing close to the
+camera looks the same as a big thing far away. So the model can't know the real size of the scene.
 
-[Endo3R](https://github.com/wrld/Endo3R) (MICCAI 2025) claims scale-consistent video depth. We found that most of its
-error on SCARED is this drift. If every frame gets its own scale, its error falls from 0.156 to 0.056, so the shape of
-each depth map is already good and the size is what moves. The size should be kept by Endo3R's memory of earlier
-frames, but our tests showed the memory doesn't keep it.
+Because of this, depth models are only judged on shape. Before scoring, the evaluation stretches or shrinks the
+prediction by one number, called the scale, so that it's the same size as the ground truth. For example, if the model
+says a point is 0.7 away and it's really 70 mm away, the scale is 100.
 
-## How it works
+Many endoscopic depth models, like AF-SfMLearner and EndoDAC, predict one frame at a time and are scored with a new scale for every frame. So it's rarely checked whether the scale stays the same over a video.
+
+Endo3R (MICCAI 2025) uses a memory of earlier frames so that one scale can be used for the whole video. In fact, it
+struggles with the same thing. We found that its scale drifted around a lot within each video. When we give each frame
+its own scale, its error on SCARED drops from 0.156 to 0.056, so most of its error comes from the scale, and the shape
+was already good. Our tests showed that the memory doesn't hold on to the scale.
+
+## Method
 
 ![Endo3R against keyframe registration](assets/method_overview.png)
 
-Keyframe registration keeps Endo3R's network as released and replaces its memory with a small bank of keyframes, each
-saved with its 3D. Frame 0 is the first keyframe and sets the size for the whole video.
+We keep Endo3R's network and drop its memory. Instead, we keep a small set of keyframes, each saved with its 3D at
+frame 0's size. Frame 0 is the first keyframe.
 
-For each new frame, we run it as a pair with a keyframe through Endo3R's two-image pass. The pass redraws the keyframe
-next to the new frame. We already know the keyframe's true 3D, so fitting the redrawn keyframe to its saved 3D tells us
-how much to scale the new frame. We do this with up to three keyframes, in both orders, and combine the results. Keyframes closer to frame 0 count more, because each hand-over between keyframes adds a little error. When
-the camera moves on and the new frame overlaps less than 60% with the keyframes, it becomes a keyframe itself.
+For each new frame, we run it as a pair with a keyframe through Endo3R. The network predicts both images, so it also
+redraws the keyframe. We saved the keyframe's 3D at frame 0's size, so fitting the redrawn keyframe to it tells us how
+much to scale the new frame. We do this with up to three keyframes, in both orders, and combine the results. Keyframes
+closer to frame 0 count more, because every hand-over between keyframes adds a little error. A new frame that overlaps
+less than 60% with its keyframes becomes a keyframe itself.
 
-There's no training and no feature matching. It runs at about 10 frames per second on one RTX 4090.
+It runs at about 10 frames per second on one RTX 4090.
 
 ## Results
 
-Video AbsRel fits one scale per video (Endo3R's official metric, lower is better). Drift SD measures how much the
-scale moves over a video (lower is better). Every frame of every test video is used.
+Video AbsRel is Endo3R's official metric. It's the average error of each pixel's depth as a fraction of the true depth,
+after fitting one scale to the whole video. Drift SD measures how much the scale changes over a video. Lower is better for both. We score every frame of every
+test video.
 
 | Method | SCARED test, video AbsRel | SCARED test, drift SD | Hamlyn, video AbsRel | Hamlyn, drift SD |
 |---|---|---|---|---|
@@ -46,19 +54,19 @@ scale moves over a video (lower is better). Every frame of every test video is u
 | Endo3R, released checkpoint | 0.156 | 0.150 | 0.299 | 0.251 |
 | **Keyframe registration (ours)** | **0.068** | **0.053** | **0.206** | **0.156** |
 
-Keyframe registration more than halves Endo3R's error on SCARED test and cuts it by about a third on Hamlyn, which
-Endo3R never saw in training. We couldn't reproduce Endo3R's reported numbers with its released code, so we compare
-against the released checkpoint run on the same machine.
+On SCARED test, keyframe registration more than halves Endo3R's error. On Hamlyn, which Endo3R never trained on, it
+cuts the error by about a third. We couldn't get Endo3R's reported numbers with its released code, so we compare
+against the released checkpoint run on our machine.
 
 ![Scale over time on three SCARED test videos](assets/scale_over_time.png)
 
-*The scale each frame needs, relative to the one scale of its video. A flat line at 1× is a consistent scale. On 9/0,
-Endo3R's scale jumps about 2× halfway through the video.*
+*1× is the perfect, consistent scale. You can see
+that Endo3R's scale varies a lot.*
 
 <img src="assets/per_video.png" alt="Error per video" width="480">
 
-*Error per test video. Below the line, keyframe registration is better. It's better on 7 of 8 SCARED test videos and
-20 of 22 Hamlyn videos.*
+*Error on each test video. Points below the line are videos where keyframe registration is better. You can see
+that 27 of the 30 videos perform better.*
 
 ## Code
 
